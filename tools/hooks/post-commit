@@ -1,0 +1,13 @@
+#!/bin/sh
+# Gives the commit just made the time zone +0000 in place of this PC's (tools/privacy.py utc --head): the same moment,
+# with nothing about where the PC is. It never stops a commit. Turned on with the other hooks:
+#     git config core.hooksPath tools/hooks
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$top/tools/privacy.py" ] || exit 0
+for py in python python3 py; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+        "$py" "$top/tools/privacy.py" utc --head
+        exit 0
+    fi
+done
+exit 0

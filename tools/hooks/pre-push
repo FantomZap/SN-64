@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stops a push that would send GitHub a folder, name or address of this PC, or a word in .git/info/private-words
+# (tools/privacy.py says what and where). Turn it on once in a clone: git config core.hooksPath tools/hooks
+top=$(git rev-parse --show-toplevel) || exit 1
+for py in python python3 py; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+        exec "$py" "$top/tools/privacy.py" pre-push "$@"
+    fi
+done
+echo "The privacy check needs Python 3 and found none, so nothing is sent." >&2
+exit 1

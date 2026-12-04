@@ -1,0 +1,253 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-09-29T23:28:33",
+    "ignored_checks": [
+        {
+            "description": "Global label only appears once in the schematic",
+            "key": "single_global_label"
+        },
+        {
+            "description": "Four connection points are joined together",
+            "key": "four_way_junction"
+        },
+        {
+            "description": "SPICE model issue",
+            "key": "simulation_model_issue"
+        },
+        {
+            "description": "Assigned footprint doesn't match footprint filters",
+            "key": "footprint_filter"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning"
+    ],
+    "kicad_version": "10.0.6",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10",
+            "violations": [
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "Label 'N64_KEY1_RESERVED'",
+                            "pos": {
+                                "x": 0.4572,
+                                "y": 1.3208
+                            },
+                            "uuid": "d59d6cec-5985-5092-a64f-272ff816ba11"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "Label 'N64_AUDIO_L'",
+                            "pos": {
+                                "x": 0.4572,
+                                "y": 1.8288
+                            },
+                            "uuid": "8fe14bde-c820-5785-9e6e-56b7e8161de1"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "Label 'N64_KEY2_RESERVED'",
+                            "pos": {
+                                "x": 1.5748,
+                                "y": 1.3208
+                            },
+                            "uuid": "0ca215ab-d0dd-57d6-aa51-1a0ef3cdba1f"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "Label 'N64_VIDEO_SYNC_RESERVED'",
+                            "pos": {
+                                "x": 1.5748,
+                                "y": 1.6764
+                            },
+                            "uuid": "d8aba420-b50b-5cfc-9223-43565dcf83d1"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "Label 'N64_AUDIO_R'",
+                            "pos": {
+                                "x": 1.5748,
+                                "y": 1.8288
+                            },
+                            "uuid": "00c63017-a12a-50d5-8efd-927c2e300a15"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                }
+            ]
+        },
+        {
+            "path": "/USB-C programmer/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10/56555fbf-4808-59ed-83be-e09275d01434",
+            "violations": []
+        },
+        {
+            "path": "/SNES cartridge interface/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10/2176e4e6-adfa-5800-a82d-fd9d5a866057",
+            "violations": [
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U206 Pin 18 [B4, Bidirectional, Line]",
+                            "pos": {
+                                "x": 6.2484,
+                                "y": 1.016
+                            },
+                            "uuid": "e082e191-0ba6-5691-adb7-5468ce30baf0"
+                        },
+                        {
+                            "description": "Symbol #FLG102 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 3.556,
+                                "y": 1.397
+                            },
+                            "uuid": "23f039f5-207f-53d0-9fa3-c5bff2f4a86b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U206 Pin 17 [B5, Bidirectional, Line]",
+                            "pos": {
+                                "x": 6.2484,
+                                "y": 1.0414
+                            },
+                            "uuid": "e2255a03-1e1b-5793-98e9-d56b830d0781"
+                        },
+                        {
+                            "description": "Symbol #FLG102 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 3.556,
+                                "y": 1.397
+                            },
+                            "uuid": "23f039f5-207f-53d0-9fa3-c5bff2f4a86b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U206 Pin 16 [B6, Bidirectional, Line]",
+                            "pos": {
+                                "x": 6.2484,
+                                "y": 1.0668
+                            },
+                            "uuid": "3efef654-b461-548b-bcd7-6f9a0ea6a131"
+                        },
+                        {
+                            "description": "Symbol #FLG102 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 3.556,
+                                "y": 1.397
+                            },
+                            "uuid": "23f039f5-207f-53d0-9fa3-c5bff2f4a86b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U206 Pin 15 [B7, Bidirectional, Line]",
+                            "pos": {
+                                "x": 6.2484,
+                                "y": 1.0922
+                            },
+                            "uuid": "415a5984-9070-5b6a-aa2a-20bda621b2f9"
+                        },
+                        {
+                            "description": "Symbol #FLG102 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 3.556,
+                                "y": 1.397
+                            },
+                            "uuid": "23f039f5-207f-53d0-9fa3-c5bff2f4a86b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U206 Pin 14 [B8, Bidirectional, Line]",
+                            "pos": {
+                                "x": 6.2484,
+                                "y": 1.1176
+                            },
+                            "uuid": "dfd9ab95-93cc-583b-8b34-05a4da9f379d"
+                        },
+                        {
+                            "description": "Symbol #FLG102 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 3.556,
+                                "y": 1.397
+                            },
+                            "uuid": "23f039f5-207f-53d0-9fa3-c5bff2f4a86b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                }
+            ]
+        },
+        {
+            "path": "/FPGA/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10/a995a8e7-a3e0-5400-992c-5952de135875",
+            "violations": []
+        },
+        {
+            "path": "/Power/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10/4c37b7d7-17a3-5df8-bbfc-6c34ee2cc3b6",
+            "violations": []
+        },
+        {
+            "path": "/AV clock and cartridge audio/",
+            "uuid_path": "/e2505a21-9627-547b-aef4-ab0d2c57bd10/715ce1bb-ed86-5290-8214-6700790d09d0",
+            "violations": []
+        }
+    ],
+    "source": "sn64.kicad_sch"
+}

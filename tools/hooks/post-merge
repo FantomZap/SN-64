@@ -1,0 +1,13 @@
+#!/bin/sh
+# Gives a merge commit just made the time zone +0000 in place of this PC's (tools/privacy.py utc --merge); a
+# fast-forward or a squash makes no commit and is left as it is. It never stops a merge.
+[ "$1" = 1 ] && exit 0
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$top/tools/privacy.py" ] || exit 0
+for py in python python3 py; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+        "$py" "$top/tools/privacy.py" utc --merge
+        exit 0
+    fi
+done
+exit 0
