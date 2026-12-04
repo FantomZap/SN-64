@@ -7,13 +7,13 @@
 // DCS, pin constraints) exists; pin locations are left to the placer.
 module sn64_pnr_wrap (
     input  wire        clk_25, clk_host, clk_snes, por_n,
-    input  wire        adc_bck, adc_lrck, adc_dout,
+    input  wire        aud_l_cmp, aud_r_cmp,
+    output wire        aud_l_fb, aud_r_fb,
     input  wire        n64_reset_n, n64_nmi_n, n64_alel, n64_aleh, n64_read_n, n64_write_n,
     inout  wire [15:0] n64_ad,
     input  wire        n64_cic_clk, n64_si_clk,
     inout  wire        n64_cic_dq,
-    output wire        si_scl_oe, si_sda_oe,
-    input  wire        si_sda_in,
+    input  wire        pll_locked, monitor_error,
     output wire        snes_clk_run, region_pal,
     input  wire        host_3v3_ok, fpga_rails_ok, cart_5v_ok, iface_rail_ok, efuse_fault_n, overtemp,
     output wire        cart_5v_enable, iface_rail_enable,
@@ -34,16 +34,17 @@ module sn64_pnr_wrap (
 );
     wire [15:0] st;
     sn64_top #(.ROM_ADDR_BITS(16)) top (
-        .adc_bck(adc_bck), .adc_lrck(adc_lrck), .adc_dout(adc_dout),
+        .aud_l_cmp(aud_l_cmp), .aud_r_cmp(aud_r_cmp), .aud_l_fb(aud_l_fb), .aud_r_fb(aud_r_fb),
         .clk_25(clk_25), .clk_host(clk_host), .clk_snes(clk_snes), .por_n(por_n),
         .n64_reset_n(n64_reset_n), .n64_nmi_n(n64_nmi_n), .n64_alel(n64_alel), .n64_aleh(n64_aleh),
         .n64_read_n(n64_read_n), .n64_write_n(n64_write_n), .n64_ad(n64_ad),
         .n64_cic_clk(n64_cic_clk), .n64_si_clk(n64_si_clk), .n64_cic_dq(n64_cic_dq),
         .rom_we(1'b0), .rom_waddr(16'd0), .rom_wdata(16'd0),
-        .si_scl_oe(si_scl_oe), .si_sda_oe(si_sda_oe), .si_sda_in(si_sda_in),
-        .snes_clk_run(snes_clk_run), .region_pal(region_pal),
+        .pll_locked(pll_locked), .monitor_error(monitor_error),
+        .snes_clk_run(snes_clk_run), .region_pal(region_pal), .snes_pace(),   // no pace: clk_snes is a pin here
         .host_3v3_ok(host_3v3_ok), .fpga_rails_ok(fpga_rails_ok), .cart_5v_ok(cart_5v_ok), .iface_rail_ok(iface_rail_ok),
         .efuse_fault_n(efuse_fault_n), .overtemp(overtemp), .cart_5v_enable(cart_5v_enable), .iface_rail_enable(iface_rail_enable),
+        .cart_probe_req(), .cart_probe_active(1'b0), .cart_probe_strobe(1'b0), .cart_probe_code(12'd0),   // v1: no cartridge check
         .cart_address(cart_address), .cart_pa(cart_pa), .cart_rd_n(cart_rd_n), .cart_wr_n(cart_wr_n),
         .cart_prd_n(cart_prd_n), .cart_pwr_n(cart_pwr_n), .cart_romsel_n(cart_romsel_n), .cart_wramsel_n(cart_wramsel_n),
         .cart_refresh(cart_refresh), .cart_phi2(cart_phi2), .cart_sysclk(cart_sysclk),

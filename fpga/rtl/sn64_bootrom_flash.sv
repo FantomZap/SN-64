@@ -74,6 +74,8 @@ module sn64_bootrom_flash #(
 
     wire flash_sck;
 
+    // The reader is the only user of the flash pins. The flash is written from outside the logic:
+    // the board's USB loader chip reaches it through the FPGA's own JTAG port (docs/design/v2-board.md).
     memory_flash u_mem (
         .clk(clk), .reset(reset),
         .flash_scb(flash_scb),

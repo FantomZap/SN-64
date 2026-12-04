@@ -10,7 +10,7 @@
 // Plusargs: +image=<readmemh file> (required), +corrupt_load (fault injection:
 // one word is altered while loading; the bench must then FAIL).
 module tb_bootstrap_rom_window #(
-    parameter integer AW = 16                      // ROM_ADDR_BITS the bootstrap needs (override with -GAW=)
+    parameter integer AW = 17                      // ROM_ADDR_BITS the bootstrap needs (override with -GAW=); 17 as on the v2 board
 );
     localparam integer DEPTH = 1 << AW;
     reg clk=0; always #23.28 clk=~clk;             // 21.477 MHz
@@ -19,7 +19,8 @@ module tb_bootstrap_rom_window #(
     reg host_drive=0; reg [15:0] host_ad=16'h0;
     wire [15:0] ad = host_drive ? host_ad : 16'hzzzz;
     reg rom_we=0; reg [AW-1:0] rom_waddr=0; reg [15:0] rom_wdata=0;
-    wire [15:0] j1,j2,seq; wire [7:0] sx,sy; wire run;
+    wire [15:0] j1,j2,seq; wire [7:0] sx,sy; wire run; wire [1:0] cm;
+    wire [15:0] pace;
     wire rst_ev, nmi_ev;
 
     sn64_n64_endpoint #(.ROM_ADDR_BITS(AW)) dut(.clk(clk),.reset(reset),.cic_cpu_clk(clk),
@@ -28,6 +29,7 @@ module tb_bootstrap_rom_window #(
         .rom_we(rom_we),.rom_waddr(rom_waddr),.rom_wdata(rom_wdata),
         .joy1_buttons(j1),.joy2_buttons(j2),.joy1_stick_x(sx),.joy1_stick_y(sy),
         .run_request(run),.mailbox_seq(seq),.fault_flags(16'h0000),.status_flags(16'h0011),.build_id(16'h0102),
+        .cart_check_mode(cm),.cart_check(16'h8152),.pace_rate(pace),.features(16'h0003),
         .region_info(16'h7002),.region_source(16'h0016),
         .n64_cic_clk(1'b1),.n64_cic_dq(),.n64_si_clk(1'b0),.cic_region(1'b0),.cic_invalid_region(),.cic_step(),
         .host_reset_event(rst_ev),.host_nmi_event(nmi_ev));
@@ -120,18 +122,25 @@ module tb_bootstrap_rom_window #(
         if (v !== 32'h534E_0102) begin errors=errors+1; $display("  FAIL MAGIC/VERSION pair %h", v); end
         io_read32(32'h1FFF_0004, v);
         if (v[31:16] !== 16'h0011 || v[15:0] !== 16'h0000) begin errors=errors+1; $display("  FAIL STATUS/SEQ pair %h", v); end
+        // {FAULT, CART_CHECK}: the power fault code and the result of the last cartridge check.
+        io_read32(32'h1FFF_0008, v);
+        if (v !== 32'h0000_8152) begin errors=errors+1; $display("  FAIL FAULT/CART_CHECK pair %h", v); end
+        // {FEATURES, reserved}: this build can pace the SNES clock and has FRAME_PHASE.
+        io_read32(32'h1FFF_000C, v);
+        if (v !== 32'h0003_0000) begin errors=errors+1; $display("  FAIL FEATURES pair %h", v); end
         // Region telemetry pairs, as mailbox_read() issues them: {COMMIT reads 0, REGION_INFO}, {REGION_SOURCE, 0x1E}.
         io_read32(32'h1FFF_0018, v);
         if (v !== 32'h0000_7002) begin errors=errors+1; $display("  FAIL COMMIT/REGION_INFO pair %h", v); end
         io_read32(32'h1FFF_001C, v);
         if (v !== 32'h0016_0000) begin errors=errors+1; $display("  FAIL REGION_SOURCE pair %h", v); end
-        // Frame 1: P1 A+Start (SNES B|Start = 0x0009), P2 idle, stick (x=-40,y=40), run_request.
-        io_write32(32'h1FFF_0010, {16'h0009, 16'h0000});
+        // Frame 1: P1 A+Start (SNES A|Start = 0x0108 with the default mapping), P2 idle, stick (x=-40,y=40), run_request with
+        // the cartridge check enforced, which is the menu's mode (CONTROL = 0x0001).
+        io_write32(32'h1FFF_0010, {16'h0108, 16'h0000});
         io_write32(32'h1FFF_0014, {8'd40, 8'hD8, 16'h0001});
         io_write32(32'h1FFF_0018, 32'h0001_0000);
         repeat(4) @(negedge clk);
-        if (j1!==16'h0009 || j2!==16'h0000 || sx!==8'hD8 || sy!==8'd40 || run!==1'b1 || seq!==16'd1) begin
-            errors=errors+1; $display("  FAIL frame 1: j1=%h j2=%h sx=%h sy=%h run=%b seq=%0d", j1, j2, sx, sy, run, seq);
+        if (j1!==16'h0108 || j2!==16'h0000 || sx!==8'hD8 || sy!==8'd40 || run!==1'b1 || cm!==2'd0 || seq!==16'd1) begin
+            errors=errors+1; $display("  FAIL frame 1: j1=%h j2=%h sx=%h sy=%h run=%b check=%0d seq=%0d", j1, j2, sx, sy, run, cm, seq);
         end
         // Frame 2: new buttons on both pads; the 0x1A half of COMMIT must not count.
         io_write32(32'h1FFF_0010, {16'h0F00, 16'h0030});
@@ -143,18 +152,57 @@ module tb_bootstrap_rom_window #(
         end
         io_read32(32'h1FFF_0014, v);
         if (v !== 32'h0000_0001) begin errors=errors+1; $display("  FAIL STICK/CONTROL readback %h", v); end
-        // Frame 3: "Power down cartridge" clears run_request.
+        // Frame 3: "Power off cartridge" clears run_request.
         io_write32(32'h1FFF_0010, 32'h0);
-        io_write32(32'h1FFF_0014, 32'h0);
+        io_write32(32'h1FFF_0014, 32'h0000_0000);
         io_write32(32'h1FFF_0018, 32'h0001_0000);
         repeat(4) @(negedge clk);
-        if (run!==1'b0 || seq!==16'd3) begin errors=errors+1; $display("  FAIL power down: run=%b seq=%0d", run, seq); end
+        if (run!==1'b0 || cm!==2'd0 || seq!==16'd3) begin errors=errors+1; $display("  FAIL power down: run=%b check=%0d seq=%0d", run, cm, seq); end
+        // Frame 4: the service screen's "check the cartridge now": a request in check-only mode
+        // (CONTROL = 0x0031), neutral pads.
+        io_write32(32'h1FFF_0010, 32'h0);
+        io_write32(32'h1FFF_0014, 32'h0000_0031);
+        io_write32(32'h1FFF_0018, 32'h0001_0000);
+        repeat(4) @(negedge clk);
+        if (run!==1'b1 || cm!==2'd3 || j1!==16'h0000 || seq!==16'd4) begin
+            errors=errors+1; $display("  FAIL check only: run=%b check=%0d j1=%h seq=%0d", run, cm, j1, seq);
+        end
+        // Frame 5: the check is over; the menu drops the request and goes back to its own mode.
+        io_write32(32'h1FFF_0010, 32'h0);
+        io_write32(32'h1FFF_0014, 32'h0000_0000);
+        io_write32(32'h1FFF_0018, 32'h0001_0000);
+        repeat(4) @(negedge clk);
+        if (run!==1'b0 || cm!==2'd0 || seq!==16'd5) begin errors=errors+1; $display("  FAIL after check: run=%b check=%0d seq=%0d", run, cm, seq); end
+
+        // Frame 6: the service screen set the check to report only for the session, then a start (CONTROL = 0x0011).
+        io_write32(32'h1FFF_0010, 32'h0);
+        io_write32(32'h1FFF_0014, 32'h0000_0011);
+        io_write32(32'h1FFF_0018, 32'h0001_0000);
+        repeat(4) @(negedge clk);
+        if (run!==1'b1 || cm!==2'd1 || seq!==16'd6) begin errors=errors+1; $display("  FAIL report-only start: run=%b check=%0d seq=%0d", run, cm, seq); end
+
+        // The game display's frame lock (lock_service() in main.c): one 32-bit read of {FRAME_PHASE, PACE}
+        // and one 32-bit write per picture, whose high half lands on the read-only FRAME_PHASE and whose low
+        // half is PACE. No SNES clock in this bench, so FRAME_PHASE reads "no picture yet" (0x07FF).
+        io_read32(32'h1FFF_0024, v);
+        if (v !== 32'h07FF_0000) begin errors=errors+1; $display("  FAIL FRAME_PHASE/PACE pair before any write %h", v); end
+        io_write32(32'h1FFF_0024, 32'h0000_0367);            // PACE 871: the normal mode's nominal pace on an NTSC console
+        repeat(4) @(negedge clk);
+        if (pace !== 16'd871) begin errors=errors+1; $display("  FAIL PACE after the frame lock's write: %0d", pace); end
+        io_read32(32'h1FFF_0024, v);
+        if (v !== 32'h07FF_0367) begin errors=errors+1; $display("  FAIL FRAME_PHASE/PACE pair %h", v); end
+        io_write32(32'h1FFF_0024, 32'h0000_2558);            // PACE 9560: compatibility mode
+        repeat(4) @(negedge clk);
+        if (pace !== 16'd9560) begin errors=errors+1; $display("  FAIL PACE in compatibility mode: %0d", pace); end
+        io_write32(32'h1FFF_0024, 32'h0000_0000);            // leaving the game display: full speed again
+        repeat(4) @(negedge clk);
+        if (pace !== 16'd0) begin errors=errors+1; $display("  FAIL PACE after leaving the game display: %0d", pace); end
 
         if (errors) begin
             $display("FAIL: bootstrap ROM window, %0d error(s)%s", errors, $test$plusargs("corrupt_load") ? " (corrupt_load injected)" : "");
             $fatal(1, "bootstrap ROM window check failed");
         end
-        $display("PASS: bootstrap image (%0d words, last non-zero word %0d) loaded via rom_we, %0d words read back over PI, mailbox frame traffic (32-bit pairs, REGION_INFO/REGION_SOURCE reads, COMMIT once per frame, run/power-down) correct (%0d clocks)",
+        $display("PASS: bootstrap image (%0d words, last non-zero word %0d) loaded via rom_we, %0d words read back over PI, mailbox frame traffic (32-bit pairs, FAULT/CART_CHECK and REGION_INFO/REGION_SOURCE reads, COMMIT once per frame, run/power-down, cartridge check mode and check-only request, FEATURES, frame lock FRAME_PHASE/PACE pair) correct (%0d clocks)",
                  DEPTH, last, words_checked, cycles);
         $finish;
     end

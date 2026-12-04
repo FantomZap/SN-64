@@ -12,6 +12,8 @@ Independent static checks on the integrated schematic: ERC 0 errors; 30 interfac
 
 Every target in the original specification remains in scope, including PAL, protection, save integrity, telemetry, independent recovery, factory testing, and the additional requirements. The SNES picture and sound go to the console over the cartridge bus and appear on the console's own output (M64 HDMI, N64 AV jack); the adapter has no video output of its own. M64's reserved contacts stay isolated.
 
+**v2 (branch `v2`, 2026-09-30):** a second board set that keeps every specification target and moves the clock generation, cartridge-audio ADC and rail telemetry into the FPGA, on one board that stands in the console's slot. 182 parts against 380, 17 chips against 47, FPGA signals on the outer three ball rings. The USB-C port is on the player's right and loads the board, blank or not, through a small loader chip on the FPGA's JTAG port ([USB loader](docs/design/usb-loader.md), 2026-10-02). Generated schematic (ERC 0 errors), simulated logic, scripted placement and autorouting. See [v2 board write-up](docs/design/v2-board.md); not fabrication-ready.
+
 ## Documents
 
 - [Engineering specification, Rev A](SN_64_Engineering_Specification_Rev_A.docx)
@@ -24,20 +26,29 @@ Every target in the original specification remains in scope, including PAL, prot
 - [N64/M64 endpoint implementation and mailbox map](docs/design/n64-endpoint-implementation.md)
 - [N64 CIC lockout implementation](docs/design/n64-cic-implementation.md)
 - [Power-control state machine](docs/design/power-sequencer-implementation.md)
+- [Cartridge check: detecting a cartridge that is in back to front](docs/design/reversed-cartridge-detection.md)
 - [Clock plan and region selection](docs/design/clock-plan.md)
 - [Controller path and default N64 mapping](docs/design/controller-path-implementation.md)
 - [SNES CIC lock and region detection](docs/design/snes-cic-implementation.md)
 - [N64 bootstrap menu ROM](docs/design/n64-bootstrap.md)
+- [Menu ideas: candidate features and a new layout (nothing decided)](docs/design/menu-ideas.md)
 - [Integrated top level and system simulation](docs/design/system-integration.md)
 - [Bootstrap ROM window from the configuration flash](docs/design/bootrom-flash.md)
 - [Mechanical architecture: board arrangement, insertion depths, region-free opening](docs/design/mechanical-architecture.md)
 - [Console video path: SNES picture and sound through the N64/M64's own output](docs/design/console-video-path.md)
+- [Frame lock: one Super NES picture per console picture, compatibility mode, sound path](docs/design/frame-lock.md)
 - [ROM-header region fallback](docs/design/header-region-probe.md)
 - [On-board HDMI output (retired 2026-09-29)](docs/design/av-output-implementation.md)
 - [Cartridge analog audio into the console stream](docs/design/cart-audio-implementation.md)
+- [A real game through the simulated SN64](docs/design/game-simulation.md)
+- [A game through the board's own wiring](docs/design/board-simulation.md)
+- [Is the v2 board right? What has been checked, and what has not](docs/design/board-verification.md)
+- [Pre-order review of the v2 board: what it found, the quote files, what only hardware can settle](docs/design/pre-order-review.md)
+- [The USB loader chip: how a blank board gets its first load](docs/design/usb-loader.md)
 - [Cartridge interface schematic sheet](docs/design/cart-interface-schematic.md)
 - [FPGA schematic sheet and board pinout](docs/design/fpga-schematic.md)
 - [Power schematic sheet](docs/design/power-schematic.md)
+- [v2 board: schematic write-up, rationale, files](docs/design/v2-board.md)
 - [Clock and cartridge-audio schematic sheet](docs/design/av-clock-schematic.md)
 - [Cartridge data-bus source evidence and unresolved behavior](docs/design/bus-electrical-evidence.md)
 - [FPGA/package, supply and board reuse review](docs/design/fpga-board-selection.md)

@@ -32,15 +32,21 @@
 // its output disabled when the SNES clock starts (no pixel clock: the picture
 // goes to the console through the frame window, docs/design/console-video-path.md).
 // Clocks: the SNES master follows region_pal (CLK0 NTSC / CLK1 PAL); the core
-// has hardware-length lines (long dots restored in prepare_core.py).
+// has hardware-length lines (long dots restored in prepare_core.py). As on the v2 board the
+// master is sn64_clock_pace halving a doubled clock; at the end the bench writes PACE through
+// the mailbox and counts SNES clocks to see the slowdown arrive (docs/design/frame-lock.md).
 module tb_system;
     // ---------------- Clocks ----------------
-    reg clk_25=0, clk_host=0, clk_snes=0;
+    reg clk_25=0, clk_host=0, clk_snes2=0;
+    wire clk_snes;
     always #20 clk_25 = ~clk_25;                  // 25 MHz
     always #8  clk_host = ~clk_host;              // 62.5 MHz
     wire snes_clk_run;
     // verilator lint_off ZERODLY
-    always #(dut.region_pal ? 23.76 : 23.22892) clk_snes = snes_clk_run ? ~clk_snes : 1'b0;   // Si5351 CLK1 (PAL) / CLK0 (NTSC) master, gated by the board
+    // twice the PAL / NTSC master, gated by the board (stops low, as the clock select does), then the pace divider
+    always #(dut.region_pal ? 11.88 : 11.61446) clk_snes2 = (snes_clk_run || clk_snes2) ? ~clk_snes2 : 1'b0;
+    wire [15:0] snes_pace;
+    sn64_clock_pace pace (.clk2x(clk_snes2), .clk_host(clk_host), .rate(snes_pace), .clk_snes(clk_snes), .stretching());
     // verilator lint_on ZERODLY
     reg por_n=0;
 
@@ -50,32 +56,7 @@ module tb_system;
     wire [15:0] ad = host_drive ? host_ad : 16'hzzzz;
     wire n64_cic_dq; pullup(n64_cic_dq);
 
-    // ---------------- Si5351 I2C slave ----------------
-    wire scl_oe, sda_oe; reg slave_low=0;
-    wire scl = scl_oe ? 1'b0 : 1'b1;
-    wire sda = (sda_oe || slave_low) ? 1'b0 : 1'b1;
-    integer status_reads=0; reg [7:0] shift, tx; integer bitc=0; reg in_frame=0, addressed=0, is_read=0, have_reg=0, ack_phase=0, send_phase=0;
-    reg [7:0] si_regs [0:255]; reg [7:0] si_ptr = 0; integer si_writes = 0;
-    initial for (integer i = 0; i < 256; i++) si_regs[i] = 8'h00;
-    always @(negedge sda) if (scl) begin
-        in_frame=1; bitc=0; addressed=0; have_reg=0; slave_low=0; ack_phase=0; send_phase=0;
-        if (snes_clk_run) $fatal(1,"Si5351 accessed while the SNES clock runs");
-    end
-    always @(posedge sda) if (scl) begin in_frame=0; slave_low=0; end
-    always @(posedge scl) if (in_frame) begin
-        if (send_phase) begin bitc=bitc+1; if (bitc==9) begin send_phase=0; bitc=0; end end
-        else if (!ack_phase) begin shift={shift[6:0],sda}; bitc=bitc+1; end
-    end
-    always @(negedge scl) if (in_frame) begin
-        if (ack_phase) begin slave_low=0; ack_phase=0; bitc=0;
-            if (is_read && addressed && have_reg==0) begin send_phase=1; tx=(status_reads<3)?8'h80:8'h00; status_reads=status_reads+1; slave_low=!tx[7]; end
-        end else if (send_phase) begin if (bitc<8) slave_low=!tx[7-bitc]; else slave_low=0; end
-        else if (bitc==8) begin
-            if (!addressed) begin if (shift[7:1]==7'h60) begin addressed=1; is_read=shift[0]; slave_low=1; ack_phase=1; end end
-            else if (!have_reg) begin have_reg=1; si_ptr=shift; slave_low=1; ack_phase=1; end
-            else begin si_regs[si_ptr]=shift; si_ptr=si_ptr+1; si_writes=si_writes+1; slave_low=1; ack_phase=1; end
-        end
-    end
+    // (v2: no clock chip; the board's PLL lock is tied high below)
 
     // ---------------- Power rails ----------------
     wire cart_5v_enable, iface_rail_enable;
@@ -239,26 +220,23 @@ module tb_system;
         end
     endtask
 
-    // ---------------- Cartridge-audio ADC (I2S master on its own time base) ----------------
-    // Philips I2S, 24-bit words in 32-bit slots, BCK = 64 x 32 kHz (488.28125 ns);
-    // WS/SD change 20 ns after each BCK falling edge. Constant words:
-    // L = $123456 -> $1234, R = $DCBA98 -> $DCBA (negative) after the 24 -> 16 bit shift.
+    // ---------------- Cartridge-audio sigma-delta front end (RC model) ----------------
+    // Board: comparator + input = biased audio, - input = 10 k / 1 nF node driven by the feedback pin.
+    // DC levels chosen so the delivered words are ADC_L / ADC_R (24-bit) within the modulator's noise.
     localparam logic [23:0] ADC_L = 24'h123456, ADC_R = 24'hDCBA98;
-    logic adc_bck = 1'b0, adc_lrck = 1'b0, adc_dout = 1'b0;
-    initial begin : adc_master
-        int j, p, sl;
-        j = 0;
-        #777;
-        forever begin
-            #224.140625 adc_bck = 1'b1;                    // rising edge r_j (period 488.28125 ns)
-            #244.140625 adc_bck = 1'b0;
-            #20;                                           // values the receiver samples at r_(j+1)
-            p = (j + 1) % 32; sl = ((j + 1) / 32) % 2;
-            adc_lrck = sl[0];
-            adc_dout = (p >= 1 && p <= 24) ? (sl[0] ? ADC_R[24 - p] : ADC_L[24 - p]) : 1'b0;
-            j++;
-        end
+    localparam real VIN_L = 0.5 + 0.5 * 1193046.0 / 8388608.0, VIN_R = 0.5 - 0.5 * 2311528.0 / 8388608.0;
+    localparam real ALPHA = 16.0e-9 / (10.0e3 * 1.0e-9);
+    real vnode_l = 0.5, vnode_r = 0.5;
+    wire aud_l_fb, aud_r_fb;
+    wire aud_l_cmp = VIN_L > vnode_l, aud_r_cmp = VIN_R > vnode_r;
+    always @(posedge clk_host) begin
+        vnode_l <= vnode_l + ((aud_l_fb ? 1.0 : 0.0) - vnode_l) * ALPHA;
+        vnode_r <= vnode_r + ((aud_r_fb ? 1.0 : 0.0) - vnode_r) * ALPHA;
     end
+    localparam int AUD_TOL = 256;                    // 16-bit units (0.8 % FS): 2048-clock boxcar plus the first-order loop limit cycle; precision is tb_sd_adc's job
+    function automatic bit near16(input logic [15:0] a, input logic [15:0] b);
+        int d; d = $signed(a) - $signed(b); return (d <= AUD_TOL) && (d >= -AUD_TOL);
+    endfunction
     // Audio reaching the frame window: SNES DSP sample alone while the mixer
     // primes, then sat16(DSP + ADC word) on every sample.
     function automatic logic [15:0] sat_add(input logic [15:0] a, input logic [15:0] b);
@@ -271,8 +249,8 @@ module tb_system;
     always @(posedge clk_snes) begin
         mix_ready_q <= dut.mix_audio_ready;
         if (dut.mix_audio_ready && !mix_ready_q) begin
-            if (dut.cart_audio_active && dut.mix_audio_left === sat_add(dut.audio_mix.snes_left, ADC_L[23:8])
-                                      && dut.mix_audio_right === sat_add(dut.audio_mix.snes_right, ADC_R[23:8]))
+            if (dut.cart_audio_active && near16(dut.mix_audio_left, sat_add(dut.audio_mix.snes_left, ADC_L[23:8]))
+                                      && near16(dut.mix_audio_right, sat_add(dut.audio_mix.snes_right, ADC_R[23:8])))
                 audio_mixed++;
             else if (audio_mixed == 0 && dut.mix_audio_left === dut.audio_mix.snes_left && dut.mix_audio_right === dut.audio_mix.snes_right)
                 audio_priming++;
@@ -292,14 +270,15 @@ module tb_system;
     // of start-up, 15 x 372 of slots, then up to 6 table updates of several
     // 78/84-cycle iterations each). No-key runs still decide at key_fail (~1.7 ms).
     sn64_top #(.BUILD_ID(16'h5A01), .ROM_ADDR_BITS(4), .REGION_TIMEOUT_MS(20), .SEQ_RESET_HOLD_MS(1),
-               .SEQ_RAIL_TIMEOUT_MS(2), .CIC_LOCK_T_PWRUP(200)) dut (
+               .SEQ_RAIL_TIMEOUT_MS(2), .CIC_LOCK_T_PWRUP(200), .PACE_PRESENT(1)) dut (
         .clk_25(clk_25), .clk_host(clk_host), .clk_snes(clk_snes), .por_n(por_n),
         .n64_reset_n(n64_reset_n), .n64_nmi_n(1'b1), .n64_alel(alel), .n64_aleh(aleh), .n64_read_n(rd_n), .n64_write_n(wr_n),
         .n64_ad(ad), .n64_cic_clk(1'b1), .n64_si_clk(1'b0), .n64_cic_dq(n64_cic_dq),
         .rom_we(1'b0), .rom_waddr(4'd0), .rom_wdata(16'd0),
-        .si_scl_oe(scl_oe), .si_sda_oe(sda_oe), .si_sda_in(sda), .snes_clk_run(snes_clk_run), .region_pal(region_pal),
+        .pll_locked(1'b1), .monitor_error(1'b0), .snes_clk_run(snes_clk_run), .region_pal(region_pal), .snes_pace(snes_pace),
         .host_3v3_ok(1'b1), .fpga_rails_ok(1'b1), .cart_5v_ok(cart_5v_ok), .iface_rail_ok(iface_rail_ok),
         .efuse_fault_n(1'b1), .overtemp(1'b0), .cart_5v_enable(cart_5v_enable), .iface_rail_enable(iface_rail_enable),
+        .cart_probe_req(), .cart_probe_active(1'b0), .cart_probe_strobe(1'b0), .cart_probe_code(12'd0),   // check not built in
         .cart_address(a), .cart_pa(pa), .cart_rd_n(rd_c), .cart_wr_n(wr_c), .cart_prd_n(prd_c), .cart_pwr_n(pwr_c),
         .cart_romsel_n(romsel), .cart_wramsel_n(wramsel), .cart_refresh(refresh), .cart_phi2(phi2), .cart_sysclk(sysclk),
         .cart_data_out(dout), .cart_data_in(bus_in), .cart_irq_n(1'b1), .cart_reset_n_sense(cart_reset_n),
@@ -307,13 +286,37 @@ module tb_system;
         .snes_cic_oe_n(),.snes_cic_clk(cic_clk), .snes_cic_slave_reset(cic_srst),
         .snes_cic_data0_o(d0o), .snes_cic_data0_oe(d0oe), .snes_cic_data0_i(line0),
         .snes_cic_data1_o(d1o), .snes_cic_data1_oe(d1oe), .snes_cic_data1_i(line1),
-        .adc_bck(adc_bck), .adc_lrck(adc_lrck), .adc_dout(adc_dout),
+        .aud_l_cmp(aud_l_cmp), .aud_r_cmp(aud_r_cmp), .aud_l_fb(aud_l_fb), .aud_r_fb(aud_r_fb),
         .status_word(status_word));
 
+    // SNES master clocks in a fixed window of the host clock (frame lock check at the end).
+    int snes_edges = 0, pace_base, pace_slow, pace_back;
+    always @(posedge clk_snes) snes_edges++;
+    task automatic pace_count(output int n);
+        int e0;
+        begin
+            @(posedge clk_host); e0 = snes_edges;
+            repeat (40000) @(posedge clk_host);
+            n = snes_edges - e0;
+        end
+    endtask
+
     // ---------------- Invariants ----------------
+    integer reset_low_clocks = 0; reg off_ok = 0, cart_5v_enable_q = 0;
     reg run_seen=0, pal_at_start=0;
     always @(posedge clk_25) begin
-        if (!ctl_oe_n && !dut.bus_permit && !dut.hdr_owns) $fatal(1,"socket outputs enabled without permission");
+        // The socket's outputs: never on without cartridge power; at rest (no strobe, no clock, data
+        // octet released) while neither the bridge nor the header probe owns them; and never
+        // released while the cartridge is powered and out of reset.
+        if (!ctl_oe_n && !(cart_5v_ok && iface_rail_ok)) $fatal(1, "socket outputs enabled without cartridge power");
+        if (!ctl_oe_n && !dut.bus_permit && !dut.hdr_owns && (!wr_c || !rd_c || !prd_c || !pwr_c || !romsel || sysclk || !data_oe_n))
+            $fatal(1, "socket not at rest while nobody owns it");
+        if (cart_5v_ok && iface_rail_ok && !cart_reset_pull && ctl_oe_n) $fatal(1, "cartridge out of reset while the socket outputs are released");
+        // Taking the 5 V away: /RESET has been low for the hold time (0.9 ms of the 1 ms here).
+        if (cart_5v_enable) off_ok <= reset_low_clocks >= 22000;
+        reset_low_clocks <= cart_reset_pull ? reset_low_clocks + 1 : 0;
+        cart_5v_enable_q <= cart_5v_enable;
+        if (cart_5v_enable_q && !cart_5v_enable && !off_ok && !dut.fault_latched) $fatal(1, "cartridge 5 V switched off without /RESET held first");
         if (dut.hdr_owns && (!wr_c || !pwr_c || !data_oe_n && data_dir || snes_clk_run || !cart_reset_pull))
             $fatal(1,"header probe: write strobe, D-bus drive, running clock or released /RESET");
         if (snes_clk_run && !(cart_5v_ok && iface_rail_ok)) $fatal(1,"SNES clock running without cartridge power");
@@ -321,10 +324,6 @@ module tb_system;
             run_seen=1; pal_at_start=region_pal;
             // Si5351 image at SNES clock start: CLK0 (NTSC, PLLA) and CLK1 (PAL, PLLB) on,
             // CLK2 powered down and disabled (register 3 = 0xFC), MS2 never written.
-            if (si_regs[16] !== 8'h4F || si_regs[17] !== 8'h6F || si_regs[18] !== 8'h80 || si_regs[3] !== 8'hFC)
-                $fatal(1,"Si5351 clock controls wrong at SNES clock start (16=%h 17=%h 18=%h 3=%h)", si_regs[16], si_regs[17], si_regs[18], si_regs[3]);
-            if (si_regs[58] !== 8'h00 || si_regs[61] !== 8'h00 || si_regs[62] !== 8'h00)
-                $fatal(1,"Si5351 MultiSynth 2 programmed (no pixel clock exists)");
         end
         if (snes_clk_run && region_pal !== pal_at_start) $fatal(1,"region changed while the SNES clock runs");
         if (!snes_clk_run && !cart_reset_pull && cart_5v_ok) $fatal(1,"cartridge /RESET released before the SNES clock runs");
@@ -437,11 +436,48 @@ module tb_system;
         pi_addr(32'h0800_0000); pi_read(f1); pi_read(f2); pi_end;
         if (f1[0] !== 1'b1 || f2[0] !== 1'b1) $fatal(1,"frame pixels lack the RGBA5551 alpha bit: %h %h", f1, f2);
         // Cartridge audio reached the frame window mixed with the DSP samples.
-        $display("audio at the frame window: %0d priming (DSP only), %0d mixed with the ADC words, %0d wrong; slips ovf %0d unf %0d; ADC frame errors %0d; Si5351 writes %0d",
-                 audio_priming, audio_mixed, audio_bad, dut.audio_ovf_slips, dut.audio_unf_slips, dut.adc_frame_errors_h, si_writes);
+        $display("audio at the frame window: %0d priming (DSP only), %0d mixed with the ADC words, %0d wrong; slips ovf %0d unf %0d; ADC frame errors %0d",
+                 audio_priming, audio_mixed, audio_bad, dut.audio_ovf_slips, dut.audio_unf_slips, dut.adc_frame_errors_h);
         if (audio_bad != 0 || audio_mixed < 100) $fatal(1,"cartridge audio path: %0d wrong samples, only %0d mixed", audio_bad, audio_mixed);
-        $display("PASS: system power-on: N64 mailbox, ordered cartridge power, Si5351 lock, region decided before the SNES clock (%s via %s), reset release, SNES program from cartridge, controller image via auto-joypad, cartridge audio mixed (%0d samples), STATUS=%h REGION_INFO=%h REGION_SOURCE=%h",
-                 exp_region_s, exp_src_s, audio_mixed, d0, d1, d2);
+        // Frame lock (docs/design/frame-lock.md): FEATURES says the clock can be paced; FRAME_PHASE moves
+        // through the frame; PACE written through the mailbox slows the SNES clock by rate / (2^21 + rate).
+        pi_addr(32'h1FFF_000C); pi_read(f0); pi_end;
+        if (f0 !== 16'h0003) $fatal(1,"FEATURES %h, expected 0003 (pace and frame phase)", f0);
+        pi_addr(32'h1FFF_0024); pi_read(f1); pi_read(f2); pi_end;
+        #100_000;
+        pi_addr(32'h1FFF_0024); pi_read(f0); pi_end;
+        begin
+            int n, adv;
+            n = region_pal ? 1248 : 1048;                               // quarter lines in a frame
+            if (f1[10:0] >= n || f0[10:0] >= n) $fatal(1,"FRAME_PHASE position outside the frame: %h then %h", f1, f0);
+            adv = ((int'(f0[15:11]) - int'(f1[15:11]) + 32) % 32) * n + int'(f0[10:0]) - int'(f1[10:0]);
+            if (adv < 5 || adv > 9) $fatal(1,"FRAME_PHASE advanced %0d quarter lines in about 103 us (%h then %h), expected 6 or 7", adv, f1, f0);
+            if (f2 !== 16'h0000) $fatal(1,"PACE reads %h before anything was written", f2);
+        end
+        pace_count(pace_base);
+        pi_addr(32'h1FFF_0024); pi_write(16'h0000); pi_write(16'hFFFF); pi_end;
+        repeat(40) @(posedge clk_snes);
+        pace_count(pace_slow);
+        pi_addr(32'h1FFF_0024); pi_write(16'h0000); pi_write(16'h0000); pi_end;
+        repeat(40) @(posedge clk_snes);
+        pace_count(pace_back);
+        begin
+            real want;
+            want = pace_base * 2097152.0 / (2097152.0 + 65535.0);
+            $display("pace: %0d SNES clocks in the window at full speed, %0d with PACE = ffff (expected %0.1f), %0d after PACE = 0",
+                     pace_base, pace_slow, want, pace_back);
+            if (pace_slow < want - 3.0 || pace_slow > want + 3.0) $fatal(1,"PACE did not slow the SNES clock as written: %0d, expected %0.1f", pace_slow, want);
+            if (pace_back < pace_base - 2 || pace_back > pace_base + 2) $fatal(1,"SNES clock did not return to full speed: %0d, was %0d", pace_back, pace_base);
+        end
+        // Power off, as the menu does: the request is dropped. /RESET must be low for the hold time
+        // before the 5 V goes (checked on every clock above), and nothing may stay enabled.
+        pi_addr(32'h1FFF_0016); pi_write(16'h0000); pi_end;            // CONTROL: no run request
+        wait (!cart_5v_enable);
+        repeat (50) @(posedge clk_25);
+        if (!cart_reset_pull || !ctl_oe_n || !data_oe_n || snes_clk_run)
+            $fatal(1,"after power-off: /RESET not held, socket outputs enabled or SNES clock running");
+        $display("PASS: system power-on: N64 mailbox, ordered cartridge power, PLL lock, region decided before the SNES clock (%s via %s), reset release, SNES program from cartridge, controller image via auto-joypad, cartridge audio mixed (%0d samples), PACE ffff slows the SNES clock %0.2f %%, STATUS=%h REGION_INFO=%h REGION_SOURCE=%h",
+                 exp_region_s, exp_src_s, audio_mixed, 100.0 * (pace_base - pace_slow) / pace_base, d0, d1, d2);
         $finish;
     end
     initial begin #400_000_000; $fatal(1,"system test timed out (status %h)", status_word); end

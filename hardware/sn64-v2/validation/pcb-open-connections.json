@@ -1,0 +1,15 @@
+{
+ "date": "2026-10-02",
+ "board": "sn64-v2.kicad_pcb",
+ "note": "",
+ "tracks": 4034,
+ "vias": 1118,
+ "track_length_mm": 7914,
+ "signal_nets_fully_connected": "218 of 218",
+ "drc_errors": {},
+ "drc_warnings": {
+  "solder_mask_bridge": 199
+ },
+ "unconnected_items": 0,
+ "open_items_for_hand_routing": []
+}

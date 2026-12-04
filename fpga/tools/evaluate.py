@@ -143,6 +143,14 @@ def main():
         run('n64-endpoint-region-swap', [str(n64_fault_obj / ('Vtb_n64_endpoint.exe' if os.name == 'nt' else 'Vtb_n64_endpoint'))],
             'REGION_INFO/REGION_SOURCE read wrong')
         report['simulation']['injected_n64_endpoint_fault'] = 'Rejected: swapped REGION_INFO/REGION_SOURCE decode is detected'
+        # Fault injection: FRAME_PHASE and PACE swapped in the register decode must be caught (frame lock).
+        n64_pace_obj = obj / 'n64-endpoint-pace-swap'
+        run('n64-pace-swap-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '+define+SN64_FAULT_PACE_SWAP', '--top-module', 'tb_n64_endpoint',
+            '--Mdir', str(n64_pace_obj).replace('\\', '/')] + n64_sources)
+        run('n64-endpoint-pace-swap', [str(n64_pace_obj / ('Vtb_n64_endpoint.exe' if os.name == 'nt' else 'Vtb_n64_endpoint'))],
+            'FRAME_PHASE/PACE read wrong')
+        report['simulation']['injected_n64_endpoint_pace_fault'] = 'Rejected: swapped FRAME_PHASE/PACE decode is detected'
         # Console video path: frame/audio window read by an N64 host model at fast domain-2 timing,
         # plus a fault build (R/B swapped) that must fail.
         fw_src = n64_common + ['fpga/tests/tb_frame_window.sv']
@@ -161,6 +169,12 @@ def main():
         run('frame-window-rb-swap', [str(fwf_obj / ('Vtb_frame_window.exe' if os.name == 'nt' else 'Vtb_frame_window')), '+pwd=5', '+rls=1'],
             'FAIL: tb_frame_window')
         report['simulation']['injected_frame_window_fault'] = 'Rejected: swapped red/blue in the RGBA5551 conversion is detected on every pixel'
+        fwp_obj = obj / 'frame-window-phase-fault'
+        run('frame-window-phase-fault-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '+define+SN64_FAULT_PHASE_NO_RESTART', '--top-module', 'tb_frame_window', '--Mdir', str(fwp_obj).replace('\\', '/')] + fw_src)
+        run('frame-window-phase-no-restart', [str(fwp_obj / ('Vtb_frame_window.exe' if os.name == 'nt' else 'Vtb_frame_window')), '+pwd=5', '+rls=1'],
+            'FAIL: tb_frame_window: FRAME_PHASE')
+        report['simulation']['injected_frame_phase_fault'] = 'Rejected: a frame position that is not restarted at each frame start is detected'
         # Bootstrap ROM window from the configuration flash: SummerCart64 memory_flash (unmodified) + QSPI flash model.
         flash_sources = n64_common + ['fpga/vendor/summercart64/fw/rtl/memory/memory_flash.sv',
                                       'fpga/rtl/sn64_bootrom_flash.sv', 'fpga/tests/tb_bootrom_flash.sv']
@@ -205,19 +219,39 @@ def main():
         if pwr_pass is None:
             raise RuntimeError('Power sequencer test exited without its acceptance marker')
         report['simulation']['power_sequencer'] = pwr_pass
-        # Si5351 start-up and region latch
-        clk_obj = obj / 'clock-init'
-        run('clock-init-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
-            '--top-module', 'tb_clock_init', '--Mdir', str(clk_obj).replace('\\', '/'),
-            'fpga/rtl/sn64_clock_init.sv', 'fpga/tests/tb_clock_init.sv'])
-        clk_exe = clk_obj / ('Vtb_clock_init.exe' if os.name == 'nt' else 'Vtb_clock_init')
-        clk_body = run('clock-init', [str(clk_exe)])
-        clk_pass = next((line for line in clk_body.splitlines() if line.startswith('PASS:')), None)
-        if clk_pass is None:
-            raise RuntimeError('Clock init test exited without its acceptance marker')
-        report['simulation']['clock_init'] = clk_pass
-        run('clock-init-no-ack', [str(clk_exe), '+wrong_addr'], 'master reported i2c_error on NACK')
-        report['simulation']['injected_clock_fault'] = 'Rejected: a non-responding Si5351 is reported as i2c_error'
+        # Cartridge check before 5 V (reversed-cartridge detection): rail monitor and sequencer against a
+        # TLA2528 model and an electrical model of the cartridge rail (docs/design/reversed-cartridge-detection.md)
+        chk_src = ['fpga/rtl/sn64_rail_monitor.sv', 'fpga/rtl/sn64_power_sequencer.sv', 'fpga/tests/tb_cart_check.sv']
+        chk_name = 'Vtb_cart_check.exe' if os.name == 'nt' else 'Vtb_cart_check'
+        chk_obj = obj / 'cart-check'
+        run('cart-check-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '--top-module', 'tb_cart_check', '--Mdir', str(chk_obj).replace('\\', '/')] + chk_src)
+        chk_body = run('cart-check', [str(chk_obj / chk_name)])
+        chk_pass = next((line for line in chk_body.splitlines() if line.startswith('PASS:')), None)
+        if chk_pass is None:
+            raise RuntimeError('Cartridge check test exited without its acceptance marker')
+        report['simulation']['cart_check'] = chk_pass
+        # Fault injection: /RESET kept pulled during the check loads the test current (its pull-up hangs
+        # from the cartridge rail), and a sequencer that does not enforce a failed check powers a reversed cartridge.
+        run('cart-check-reset-kept-pulled', [str(chk_obj / chk_name), '+keep_reset'], 'empty socket failed the check')
+        chkf_obj = obj / 'cart-check-not-enforced'
+        run('cart-check-not-enforced-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '+define+SN64_FAULT_CHECK_IGNORED', '--top-module', 'tb_cart_check',
+            '--Mdir', str(chkf_obj).replace('\\', '/')] + chk_src)
+        run('cart-check-not-enforced', [str(chkf_obj / chk_name)], '5 V switched on into a cartridge the check must protect')
+        report['simulation']['injected_cart_check_faults'] = ('Rejected: /RESET kept pulled during the check; '
+                                                              'a sequencer that does not enforce a failed check')
+        # Sigma-delta cartridge-audio ADC (v2: replaces the PCM1808 and the Si5351 start-up test)
+        adc_obj = obj / 'sd-adc'
+        run('sd-adc-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '--top-module', 'tb_sd_adc', '--Mdir', str(adc_obj).replace('\\', '/'),
+            'fpga/rtl/sn64_sd_adc.sv', 'fpga/tests/tb_sd_adc.sv'])
+        adc_exe = adc_obj / ('Vtb_sd_adc.exe' if os.name == 'nt' else 'Vtb_sd_adc')
+        adc_body = run('sd-adc', [str(adc_exe)])
+        adc_pass = next((line for line in adc_body.splitlines() if line.startswith('PASS:')), None)
+        if adc_pass is None:
+            raise RuntimeError('Sigma-delta ADC test exited without its acceptance marker')
+        report['simulation']['sd_adc'] = adc_pass
         # Clock-domain crossing word transfer
         cdc_obj = obj / 'cdc'
         run('cdc-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
@@ -227,17 +261,34 @@ def main():
         if cdc_pass is None:
             raise RuntimeError('CDC test exited without its acceptance marker')
         report['simulation']['cdc'] = cdc_pass
+        # SNES master clock with pace control (frame lock, docs/design/frame-lock.md): halved doubled clock with
+        # stretched low phases; no shortened pulse, exact stretch counts. The fault build ignores the rate.
+        pace_src = ['fpga/rtl/sn64_cdc.sv', 'fpga/rtl/sn64_clock_pace.sv', 'fpga/tests/tb_clock_pace.sv']
+        pace_name = 'Vtb_clock_pace.exe' if os.name == 'nt' else 'Vtb_clock_pace'
+        pace_obj = obj / 'clock-pace'
+        run('clock-pace-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '--top-module', 'tb_clock_pace', '--Mdir', str(pace_obj).replace('\\', '/')] + pace_src)
+        pace_body = run('clock-pace', [str(pace_obj / pace_name)])
+        pace_pass = next((line for line in pace_body.splitlines() if line.startswith('PASS:')), None)
+        if pace_pass is None:
+            raise RuntimeError('Clock pace test exited without its acceptance marker')
+        report['simulation']['clock_pace'] = pace_pass
+        pacef_obj = obj / 'clock-pace-no-stretch'
+        run('clock-pace-no-stretch-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+            '+define+SN64_FAULT_PACE_NO_STRETCH', '--top-module', 'tb_clock_pace', '--Mdir', str(pacef_obj).replace('\\', '/')] + pace_src)
+        run('clock-pace-no-stretch', [str(pacef_obj / pace_name)], 'FAIL: tb_clock_pace')
+        report['simulation']['injected_clock_pace_fault'] = 'Rejected: a divider that ignores the pace rate is detected'
         # Whole-system power-on: N64 host, Si5351, rails, cartridge, SNES core, all blocks in sn64_top.
         if (ROOT / 'build/cic/cic-build.json').exists():
             sys_sources = ['-Ibuild/generated/snestang/src', '-Ibuild/generated/snestang/src/spc700',
                            '-Ibuild/generated/snestang/src/65C816', '-f', 'build/core-sources.f',
                            'fpga/rtl/sn64_console_candidate.sv', 'fpga/rtl/sn64_cart_bridge.sv',
                            'fpga/rtl/sn64_console_with_bridge.sv'] + n64_common + [
-                           'fpga/rtl/sn64_cdc.sv', 'fpga/rtl/sn64_clock_init.sv', 'fpga/rtl/sn64_power_sequencer.sv',
+                           'fpga/rtl/sn64_cdc.sv', 'fpga/rtl/sn64_power_sequencer.sv',
                            'fpga/rtl/sn64_snes_cic_lock.sv', 'fpga/vendor/snestang-controller/src/controller_adapter.sv',
                            'fpga/rtl/sn64_snes_joypad.sv',
-                           'fpga/rtl/sn64_header_probe.sv', 'fpga/rtl/sn64_i2s_rx.sv', 'fpga/rtl/sn64_audio_mix.sv',
-                           'fpga/rtl/sn64_top.sv', 'fpga/tests/tb_system.sv']
+                           'fpga/rtl/sn64_header_probe.sv', 'fpga/rtl/sn64_sd_adc.sv', 'fpga/rtl/sn64_audio_mix.sv',
+                           'fpga/rtl/sn64_clock_pace.sv', 'fpga/rtl/sn64_top.sv', 'fpga/tests/tb_system.sv']
             sys_obj = obj / 'system'
             run('system-build', [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
                 '-Wno-lint', '-Wno-style', '-Wno-TIMESCALEMOD',
@@ -268,6 +319,17 @@ def main():
                 'region 0, expected 1 (key CIC > ROM header')
             report['simulation']['injected_system_key_fault'] = ('Rejected: with one corrupted key bit the region falls '
                                                                  'back to the NTSC header and the key-wins check fails')
+            # Negative: the socket pins let go while the cartridge is powered and out of reset, and the
+            # 5 V taken away without /RESET held first, must both be caught.
+            for tag, define, expect in (('no-idle-drive', 'SN64_FAULT_NO_IDLE_DRIVE', 'cartridge out of reset while the socket outputs are released'),
+                                        ('no-shutdown-hold', 'SN64_FAULT_NO_SHUTDOWN_HOLD', 'cartridge 5 V switched off without /RESET held first')):
+                f_obj = obj / ('system-' + tag)
+                run('system-%s-build' % tag, [verilator, '--binary', '--timing', '--build-jobs', '16', '-Wno-fatal',
+                    '-Wno-lint', '-Wno-style', '-Wno-TIMESCALEMOD', '+define+' + define,
+                    '--top-module', 'tb_system', '--Mdir', str(f_obj).replace('\\', '/')] + sys_sources)
+                run('system-' + tag, [str(f_obj / ('Vtb_system.exe' if os.name == 'nt' else 'Vtb_system'))], expect)
+            report['simulation']['injected_socket_rest_faults'] = ('Rejected: socket pins released while the cartridge is powered and out '
+                                                                   'of reset; cartridge 5 V switched off without /RESET held first')
         # Cartridge audio: I2S receiver (62.5 MHz oversampling) + elastic buffer + saturating mix, against an
         # asynchronous I2S master at +/-500 ppm and at the pinned SNESTang DSP rate; four fault builds must fail.
         aud_src = ['fpga/rtl/sn64_cdc.sv', 'fpga/rtl/sn64_i2s_rx.sv', 'fpga/rtl/sn64_audio_mix.sv', 'fpga/tests/tb_audio_mix.sv']
@@ -382,9 +444,10 @@ def main():
                 report['simulation']['cic_pad'] = c_pass
         report['simulation']['injected_cic_pad_fault'] = 'Rejected: pad drive and DIR switching together is detected as contention'
         report['simulation']['limit'] = ('tb_system runs use simulation-time master clocks (NTSC and PAL rates), not the real '
-                                         'Si5351 outputs; the console video path is checked against a PI host model, not a '
+                                         'PLL outputs; the pace divider is simulated as logic only, the board PLLs and clock select are not; the console video path is checked against a PI host model, not a '
                                          'console; PPU/APU not qualified; bridge bus model is behavioural (no analog levels or '
-                                         'translator delays)')
+                                         'translator delays); the cartridge check runs against an assumed electrical model of the rail and of '
+                                         'a cartridge (tb_cart_check), not against measured cartridges')
 
     if args.mode in ('synth', 'all'):
         run('yosys-version', [shutil.which('yosys'), '-V'])
